@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fair Rota</title>
+<style>
+:root{--bg:#f5f2f6;--card:#fdfcfe;--ink:#2d2733;--faint:#8d8496;--line:#e5dfe9;--accent:#6b4f8a;--accent-soft:#ece4f2;--radius:12px}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,sans-serif;padding-bottom:60px}
+.wrap{max-width:780px;margin:0 auto;padding:0 16px}
+header{padding:30px 0 8px}
+h1{font:700 1.8rem "Iowan Old Style",Palatino,Georgia,serif}
+.sub{color:var(--faint);font-size:.9rem;margin-top:6px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px;margin:12px 0}
+.card h2{font-size:1.05rem;margin-bottom:8px}
+.muted{color:var(--faint);font-size:.85rem}
+label{display:block;font:600 .72rem system-ui;color:var(--faint);text-transform:uppercase;letter-spacing:.05em;margin:8px 0 3px}
+input,select{font:inherit;font-size:.92rem;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink)}
+button.primary{background:var(--accent);color:#fff;border:0;border-radius:9px;padding:10px 16px;font:600 .9rem system-ui;cursor:pointer}
+button.ghost{background:none;border:1px solid var(--line);border-radius:9px;padding:7px 12px;font:600 .8rem system-ui;cursor:pointer;color:var(--ink)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.pill{display:inline-flex;align-items:center;gap:6px;background:var(--accent-soft);color:var(--accent);border-radius:999px;padding:6px 12px;font:600 .85rem system-ui;margin:3px 4px 3px 0}
+.pill button{background:none;border:0;cursor:pointer;color:inherit;font-size:.9rem}
+.pill.away{opacity:.45;text-decoration:line-through}
+table{width:100%;border-collapse:collapse;font-size:.92rem}
+th{font:600 .7rem system-ui;text-transform:uppercase;color:var(--faint);text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
+td{padding:8px;border-bottom:1px solid var(--line)}
+.who{font-weight:700;color:var(--accent)}
+.pts{font:600 .74rem system-ui;color:var(--faint)}
+.balance{display:flex;gap:14px;flex-wrap:wrap;margin-top:8px}
+.balance div{background:#fff;border:1px solid var(--line);border-radius:10px;padding:8px 14px;font-size:.9rem}
+#print-area{display:none}
+@media print{
+ body>*{display:none!important}
+ #print-area{display:block!important;color:#000;font:12pt/1.6 Georgia,serif}
+ #print-area h1{font-size:16pt}#print-area table{width:100%;border-collapse:collapse;font-size:11pt}
+ #print-area td,#print-area th{text-align:left;padding:4pt 8pt 4pt 0;border-bottom:1px solid #ccc}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>Fair Rota</h1>
+  <div class="sub">Chore rotation where "fair" means <b>effort points</b>, not chore counts — because bathrooms ≠ watering plants. Generates the week; balances the totals; handles who's away.</div>
+</header>
+
+<div class="card">
+  <h2>People</h2>
+  <div id="people"></div>
+  <div class="row" style="margin-top:8px">
+    <input id="f-person" placeholder="Add person…" style="max-width:160px">
+    <button class="ghost" id="btn-person">Add</button>
+    <span class="muted">Tap a name to mark them away this week.</span>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Chores <span class="muted">(with effort points)</span></h2>
+  <div id="chores"></div>
+  <div class="row" style="margin-top:8px">
+    <input id="f-chore" placeholder="Chore…" style="max-width:180px">
+    <select id="f-pts"><option value="1">1 pt — trivial</option><option value="2" selected>2 pts — quick</option><option value="3">3 pts — real work</option><option value="5">5 pts — big job</option></select>
+    <button class="ghost" id="btn-chore">Add</button>
+    <button class="ghost" id="btn-demo">Load demo household</button>
+  </div>
+</div>
+
+<div class="card">
+  <div class="row" style="justify-content:space-between">
+    <h2>This week's rota</h2>
+    <button class="primary" id="btn-gen">🎲 Generate week</button>
+  </div>
+  <table id="rota"></table>
+  <div class="balance" id="balance"></div>
+  <p class="muted" style="margin-top:8px">The generator rotates fairly across weeks (it remembers cumulative points) and always hands the week's assignments to whoever is furthest behind on lifetime effort.</p>
+</div>
+
+<div class="row" style="justify-content:center">
+  <button class="ghost" id="btn-print">🖨 Print for the fridge</button>
+  <button class="ghost" id="btn-export">Export</button>
+  <button class="ghost" id="btn-import">Import</button>
+  <button class="ghost" id="btn-wipe" style="color:#a8542f;border-color:#a8542f">Erase</button>
+  <input type="file" id="file-import" accept=".json" hidden>
+</div>
+<p class="muted" style="text-align:center;margin:16px 0;font-size:.75rem">Open source (MIT) · local-only · Splitwise for chores, minus the app store.</p>
+</div>
+<div id="print-area"></div>
+
+<script>
+(function(){
+'use strict';
+var KEY='fairrota.v1';
+var state={people:[],chores:[],totals:{},week:null};
+function load(){try{var r=localStorage.getItem(KEY);if(r)state=JSON.parse(r)}catch(e){}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){}}
+function $(id){return document.getElementById(id)}
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
+
+function render(){
+  $('people').innerHTML=state.people.map(function(p,i){
+    return '<span class="pill'+(p.away?' away':'')+'" data-i="'+i+'" style="cursor:pointer">'+esc(p.name)+
+      '<button class="p-del" data-i="'+i+'" title="remove">✕</button></span>';
+  }).join('')||'<span class="muted">Nobody yet.</span>';
+  document.querySelectorAll('#people .pill').forEach(function(el){el.addEventListener('click',function(e){
+    if(e.target.classList.contains('p-del'))return;
+    var p=state.people[+el.dataset.i];p.away=!p.away;save();render();
+  })});
+  document.querySelectorAll('#people .p-del').forEach(function(b){b.addEventListener('click',function(){
+    var i=+b.dataset.i;
+    if(confirm('Remove '+state.people[i].name+'?')){delete state.totals[state.people[i].name];state.people.splice(i,1);save();render()}
+  })});
+
+  $('chores').innerHTML=state.chores.map(function(c,i){
+    return '<span class="pill">'+esc(c.name)+' <span class="pts">'+c.pts+'pt</span><button class="c-del" data-i="'+i+'">✕</button></span>';
+  }).join('')||'<span class="muted">No chores yet.</span>';
+  document.querySelectorAll('.c-del').forEach(function(b){b.addEventListener('click',function(){
+    state.chores.splice(+b.dataset.i,1);save();render();
+  })});
+
+  var rota=$('rota');
+  if(state.week&&state.week.length){
+    rota.innerHTML='<tr><th>Chore</th><th>Points</th><th>Assigned to</th></tr>'+
+      state.week.map(function(w){return '<tr><td>'+esc(w.chore)+'</td><td class="pts">'+w.pts+'</td><td class="who">'+esc(w.who)+'</td></tr>'}).join('');
+  } else rota.innerHTML='<tr><td class="muted">No rota yet — hit Generate.</td></tr>';
+
+  var b=$('balance');
+  var names=Object.keys(state.totals);
+  b.innerHTML=names.length?names.map(function(n){
+    return '<div><b>'+esc(n)+'</b> · '+state.totals[n]+' lifetime pts</div>';
+  }).join(''):'';
+}
+
+$('btn-person').addEventListener('click',function(){
+  var n=$('f-person').value.trim();if(!n)return;
+  if(!state.people.some(function(p){return p.name===n})){state.people.push({name:n,away:false});state.totals[n]=state.totals[n]||0}
+  $('f-person').value='';save();render();
+});
+$('btn-chore').addEventListener('click',function(){
+  var n=$('f-chore').value.trim();if(!n)return;
+  state.chores.push({name:n,pts:+$('f-pts').value});
+  $('f-chore').value='';save();render();
+});
+$('btn-demo').addEventListener('click',function(){
+  state.people=[{name:'Alex',away:false},{name:'Sam',away:false},{name:'Riya',away:false}];
+  state.totals={Alex:0,Sam:0,Riya:0};
+  state.chores=[
+    {name:'Bathrooms',pts:5},{name:'Kitchen deep clean',pts:5},{name:'Vacuum all rooms',pts:3},
+    {name:'Trash & recycling',pts:2},{name:'Grocery run',pts:3},{name:'Water plants',pts:1},
+    {name:'Mop floors',pts:3},{name:'Clean fridge',pts:2}
+  ];
+  state.week=null;save();render();
+});
+
+$('btn-gen').addEventListener('click',function(){
+  var avail=state.people.filter(function(p){return !p.away});
+  if(avail.length<1){alert('Add at least one person who isn’t away.');return}
+  if(!state.chores.length){alert('Add chores first.');return}
+  // If a previous week exists, bank its points into lifetime totals first
+  if(state.week)state.week.forEach(function(w){state.totals[w.who]=(state.totals[w.who]||0)+w.pts});
+  // Greedy: biggest chores first, each to the available person with lowest (lifetime + this week) load
+  var weekLoad={};avail.forEach(function(p){weekLoad[p.name]=0});
+  var sorted=state.chores.slice().sort(function(a,b){return b.pts-a.pts});
+  state.week=sorted.map(function(c){
+    var who=avail.reduce(function(best,p){
+      var load=(state.totals[p.name]||0)+weekLoad[p.name];
+      var bestLoad=(state.totals[best.name]||0)+weekLoad[best.name];
+      return load<bestLoad?p:best;
+    },avail[0]);
+    weekLoad[who.name]+=c.pts;
+    return {chore:c.name,pts:c.pts,who:who.name};
+  });
+  save();render();
+});
+
+$('btn-print').addEventListener('click',function(){
+  if(!state.week){alert('Generate a rota first.');return}
+  $('print-area').innerHTML='<h1>Chore rota — week of '+new Date().toLocaleDateString()+'</h1>'+
+    '<table><tr><th>Chore</th><th>Who</th><th>Done</th></tr>'+
+    state.week.map(function(w){return '<tr><td>'+esc(w.chore)+' ('+w.pts+'pt)</td><td><b>'+esc(w.who)+'</b></td><td>☐</td></tr>'}).join('')+
+    '</table><p style="margin-top:10pt;font-size:9pt;color:#444">Fair Rota balances lifetime effort points, not chore counts.</p>';
+  window.print();
+});
+
+$('btn-export').addEventListener('click',function(){
+  var a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(state,null,2)],{type:'application/json'}));
+  a.download='fair-rota-backup.json';a.click();
+});
+$('btn-import').addEventListener('click',function(){$('file-import').click()});
+$('file-import').addEventListener('change',function(){
+  var f=this.files[0];if(!f)return;var r=new FileReader();
+  r.onload=function(){try{var d=JSON.parse(r.result);if(!d||!Array.isArray(d.people))throw 0;
+    if(confirm('Replace current data?')){state=d;save();render()}}catch(e){alert('Not a valid backup.')}};
+  r.readAsText(f);
+});
+$('btn-wipe').addEventListener('click',function(){if(confirm('Erase everything?')){localStorage.removeItem(KEY);location.reload()}});
+
+load();render();
+})();
+</script>
+</body>
+</html>
